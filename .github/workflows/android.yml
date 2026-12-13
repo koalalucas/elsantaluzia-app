@@ -7,6 +7,7 @@ on:
       - 'package.json'
       - 'capacitor.config.json'
       - 'www/**'
+      - 'icones/**'
       - '.github/workflows/android.yml'
 
 permissions:
@@ -32,6 +33,11 @@ jobs:
 
       - name: Criar o projeto Android
         run: npx cap add android
+
+      - name: Aplicar o ícone e a tela de abertura
+        run: |
+          find android/app/src/main/res -name 'splash.png' -delete
+          cp -r icones/. android/app/src/main/res/
 
       - name: Numerar a versão do app
         run: |
