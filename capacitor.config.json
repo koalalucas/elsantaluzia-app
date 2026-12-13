@@ -1,0 +1,9 @@
+{
+  "appId": "br.com.santaluzia.sitio",
+  "appName": "Meu Sítio",
+  "webDir": "www",
+  "server": {
+    "url": "https://koalalucas.github.io/elsantaluzia-app/",
+    "errorPath": "erro.html"
+  }
+}
