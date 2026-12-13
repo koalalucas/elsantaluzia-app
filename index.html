@@ -28,6 +28,9 @@ input{padding:12px 14px;border:1.5px solid var(--line);border-radius:10px;backgr
 .btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
 .note{color:var(--mute);font-size:.85rem;margin:0}
 .err{color:var(--alert);font-size:.9rem;margin:0;min-height:1.2em}
+.wx{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;border-bottom:1px solid var(--line)}
+.chip,.tip{background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:.88rem}
+.tip{border-color:var(--water)}
 .app{min-height:100vh;display:flex;flex-direction:column}
 .top{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
 .top h1{margin:0;font-size:1.3rem;font-weight:800}
@@ -51,7 +54,7 @@ input[type=range]{width:100%;padding:0;accent-color:var(--water)}
 .step{display:flex;align-items:center;gap:10px}
 .step button{width:38px;height:38px;border-radius:10px;border:1.5px solid var(--line);background:transparent;font-size:1.3rem;cursor:pointer}
 .step b{min-width:2ch;text-align:center;font-size:1.4rem}
-@media (max-width:820px){.login{grid-template-columns:1fr}.hero{min-height:200px;padding:24px}.layout{grid-template-columns:1fr;padding:12px}}
+@media (max-width:820px){.login{grid-template-columns:1fr}.hero{min-height:200px;padding:24px}.layout{grid-template-columns:1fr;padding:12px}.wx{padding:10px 12px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -73,6 +76,7 @@ input[type=range]{width:100%;padding:0;accent-color:var(--water)}
 
 <div id="app" class="app" hidden>
   <header class="top"><h1>Meu sítio</h1><span id="msg" class="note" role="status"></span><button class="btn ghost" id="out" type="button">Sair</button></header>
+  <div id="wx" class="wx" hidden></div>
   <div class="layout">
     <div class="mapbox">
       <svg viewBox="0 0 600 420" role="group" aria-label="Mapa do sítio">
@@ -103,6 +107,9 @@ var DAY=864e5;
 var SUPABASE_URL="https://vfbhxtgkebakaoznswfm.supabase.co";
 var SUPABASE_KEY="sb_publishable_aMLWVnC2ADvjqQJlF2UnsA_8956vlQ4";
 var db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+/* Local do sítio (ajuste se for outro lugar) */
+var LAT=-23.352,LON=-46.025;
+var TIPS=["limpar e trocar a cama do galinheiro","revisar calhas e caixas d’água","consertar cerca e portão","afiar as lâminas da roçadeira","organizar ferramentas e galpão","procurar goteiras no telhado"];
 var S={lastCut:Date.now(),hens:0,chicks:0,well:50,tank1:50,tank2:50};
 var sel=null;
 function toast(t){var m=$("#msg");m.textContent=t;if(t)setTimeout(function(){if(m.textContent===t)m.textContent=""},4000)}
@@ -125,9 +132,49 @@ var P=[
  {id:"tank2",n:"Caixa d’água 2",x:320,y:105,i:"🚰"}
 ];
 function days(){return Math.floor((Date.now()-S.lastCut)/DAY)}
+var W=null;
+try{W=JSON.parse(localStorage.getItem("wx"))}catch(e){}
+function iso(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function tf(t){return t<15?.5:t<20?.8:t<27?1:t<31?1.2:1.3}
+function grassCalc(){
+ var n=days();
+ if(!W)return{eq:n,rain:0};
+ var cs=iso(new Date(S.lastCut)),td=iso(new Date()),tot=0,cnt=0,rain=0;
+ for(var i=0;i<W.t.length;i++){
+  if(W.t[i]>cs&&W.t[i]<=td){var r=W.rain[i]||0;tot+=tf(W.tmax[i])*(1+Math.min(r,30)/30*.8);rain+=r;cnt++}
+ }
+ var cal=Math.round((new Date(td)-new Date(cs))/DAY);
+ return{eq:tot+Math.max(0,cal-cnt),rain:rain};
+}
+function grassEq(){return grassCalc().eq}
+function todayIdx(){var i=W?W.t.indexOf(iso(new Date())):-1;return i}
+function sunLine(){
+ var i=todayIdx();if(i<0)return"";
+ return '<p class="note">🌇 Pôr do sol hoje às '+W.sunset[i].slice(11,16)+'. Hora de guardar as galinhas um pouco antes.</p>';
+}
+function wxBar(){
+ var el=$("#wx");if(!W){el.hidden=true;return}
+ var i=todayIdx();if(i<0){el.hidden=true;return}
+ var h="",L=["Hoje","Amanhã","Depois"];
+ for(var k=0;k<3&&i+k<W.t.length;k++){
+  h+='<span class="chip"><b>'+L[k]+'</b> '+Math.round(W.tmin[i+k])+'°–'+Math.round(W.tmax[i+k])+'° · '+Math.round(W.rain[i+k]||0)+' mm</span>';
+ }
+ var wet=W.rain[i]>=5||W.prob[i]>=70||W.rain[i+1]>=5||W.prob[i+1]>=70;
+ if(wet)h+='<span class="tip">☔ Chuva à vista: bom dia para '+TIPS[new Date().getDate()%TIPS.length]+'</span>';
+ el.innerHTML=h;el.hidden=false;
+}
+function loadWx(){
+ var u="https://api.open-meteo.com/v1/forecast?latitude="+LAT+"&longitude="+LON+"&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunset&past_days=30&forecast_days=3&timezone=America%2FSao_Paulo";
+ return fetch(u).then(function(r){return r.json()}).then(function(j){
+  var d=j.daily;
+  W={t:d.time,tmax:d.temperature_2m_max,tmin:d.temperature_2m_min,rain:d.precipitation_sum,prob:d.precipitation_probability_max,sunset:d.sunset};
+  try{localStorage.setItem("wx",JSON.stringify(W))}catch(e){}
+  drawPts();panel();wxBar();
+ }).catch(function(){toast("Clima indisponível agora.")});
+}
 function waterSt(v){return v<25?["alert","Baixo"]:v<50?["soon","Médio"]:["ok","Bom"]}
 function st(id){
- if(id==="grass"){var d=days();return d<12?["ok","Em dia"]:d<18?["soon","Roçar em breve"]:["alert","Hora de roçar"]}
+ if(id==="grass"){var d=grassEq();return d<12?["ok","Em dia"]:d<18?["soon","Roçar em breve"]:["alert","Hora de roçar"]}
  if(id==="coop")return["ok",(S.hens+S.chicks)+" aves"];
  return waterSt(S[id]);
 }
@@ -148,10 +195,10 @@ function panel(){
  var h='<div class="row"><h2>'+p.n+'</h2>'+badge(p.id)+'</div>';
  if(p.id==="grass"){
   h+='<div><div class="big">'+days()+'</div><p class="note">dias desde o último corte</p></div>'+
-  '<p class="note">Aviso de roçar a partir de 18 dias. Depois a chuva e a temperatura entram no cálculo.</p>'+
+  (W?'<p class="note">Com chuva e temperatura, equivalem a '+(Math.round(grassCalc().eq*10)/10)+' dias de crescimento ('+Math.round(grassCalc().rain)+' mm de chuva desde o corte). O aviso vem a partir de 18.</p>':'<p class="note">Clima indisponível: contando só os dias. O aviso vem a partir de 18.</p>')+
   '<button class="btn" data-act="cut">Registrar corte hoje</button>';
  }else if(p.id==="coop"){
-  h+=stepper("Galinhas","hens")+stepper("Pintinhos","chicks");
+  h+=stepper("Galinhas","hens")+stepper("Pintinhos","chicks")+sunLine();
  }else{
   h+='<div><div class="big" id="lv">'+S[p.id]+'%</div><p class="note">nível de água</p></div><div class="bar"><i id="bar" style="width:'+S[p.id]+'%"></i></div>'+
   '<input type="range" min="0" max="100" step="5" value="'+S[p.id]+'" aria-label="Nível de água de '+p.n+'" id="rg">';
@@ -176,7 +223,7 @@ $("#panel").addEventListener("input",function(e){
  $("#lv").textContent=S[sel]+"%";$("#bar").style.width=S[sel]+"%";
  var s=waterSt(S[sel]);$("#bd").className="badge b-"+s[0];$("#bd").textContent=s[1];drawPts();
 });
-function enter(){$("#login").hidden=true;$("#app").hidden=false;sel=null;drawPts();panel();load()}
+function enter(){$("#login").hidden=true;$("#app").hidden=false;sel=null;drawPts();panel();load();wxBar();loadWx()}
 $("#panel").addEventListener("change",function(e){if(e.target.id==="rg")save()});
 $("#f").addEventListener("submit",function(e){
  e.preventDefault();$("#er").textContent="";
@@ -186,7 +233,7 @@ $("#f").addEventListener("submit",function(e){
  });
 });
 $("#out").addEventListener("click",function(){db.auth.signOut().then(function(){$("#app").hidden=true;$("#login").hidden=false;$("#pw").value=""})});
-document.addEventListener("visibilitychange",function(){if(!document.hidden&&!$("#app").hidden)load()});
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&!$("#app").hidden){load();loadWx()}});
 db.auth.getSession().then(function(r){if(r.data&&r.data.session)enter()});
 </script>
 </body>
