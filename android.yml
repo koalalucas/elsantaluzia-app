@@ -1,0 +1,69 @@
+name: Gerar APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'package.json'
+      - 'capacitor.config.json'
+      - 'www/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Criar o projeto Android
+        run: npx cap add android
+
+      - name: Numerar a versão do app
+        run: |
+          sed -i 's/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName "1.0"/versionName "1.0.${{ github.run_number }}"/' android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+
+      - name: Compilar
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Assinar com a chave fixa
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::Faltam os segredos KEYSTORE_BASE64 e KEYSTORE_PASSWORD (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/chave.jks"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/zipalign" -p 4 "$UNSIGNED" alinhado.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chave.jks" --ks-key-alias sitio \
+            --ks-pass env:KS_PASS --key-pass env:KS_PASS --out meu-sitio.apk alinhado.apk
+          "$BT/apksigner" verify meu-sitio.apk
+          rm -f "$RUNNER_TEMP/chave.jks"
+
+      - name: Publicar o APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" meu-sitio.apk \
+            --title "Meu Sítio 1.0.${{ github.run_number }}" \
+            --notes "APK assinado. Instale por cima da versão anterior."
